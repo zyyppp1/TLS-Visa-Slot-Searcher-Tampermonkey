@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         TLS Visa Monitor (法国签证监控) - V4.1 自动归位版
+// @name         TLS Visa Monitor (法国签证监控) - V4.2 智能起步版
 // @namespace    http://tampermonkey.net/
-// @version      4.1
-// @description  支持掉线自动重定向回BaseURL并自动点击登录；新增Prime高价号自动抢占开关！
+// @version      4.2
+// @description  全链路 RPA：支持识别已登录状态(自动点头像->My application)，掉线自动回城，高价号自定义抢占！
 // @author       Joey
 // @match        *://*.tlscontact.com/*
 // @grant        GM_xmlhttpRequest
@@ -15,17 +15,16 @@
 (function() {
     'use strict';
 
-    if (window.top !== window.self) return;
+    if (window.top !== window.self) return; 
 
     const KEYWORD = "We currently don’t have any appointment slots available";
-    const ANCHOR_KEYWORD = "Select a slot";
-    // 🌟 优化掉线词库，剔除容易误伤的通用 "Log in"，精准锁定真正掉线的文本
+    const ANCHOR_KEYWORD = "Select a slot"; 
     const EXPIRE_KEYWORDS = ["Session expired", "session has expired", "log in again"];
-
+    
     let countdownTimer = null;
-    let pageCheckDone = false;
+    let pageCheckDone = false; 
     let retryCount = 0;
-    let lastUrl = "";
+    let lastUrl = ""; 
 
     // ================== 1. 基础功能、日志与 JSON 拦截模块 ==================
 
@@ -129,10 +128,10 @@
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
             const osc = ctx.createOscillator();
             osc.type = 'sine';
-            osc.frequency.setValueAtTime(frequency, ctx.currentTime);
+            osc.frequency.setValueAtTime(frequency, ctx.currentTime); 
             osc.connect(ctx.destination);
             osc.start();
-            osc.stop(ctx.currentTime + durationSeconds);
+            osc.stop(ctx.currentTime + durationSeconds); 
         } catch (e) {}
     }
 
@@ -173,7 +172,7 @@
 
         const allNodes = Array.from(document.querySelectorAll('*'));
         const timeNodes = allNodes.filter(el => {
-            if (el.children.length > 0) return false;
+            if (el.children.length > 0) return false; 
             return /^\d{2}:\d{2}$/.test((el.innerText || "").trim());
         });
 
@@ -181,26 +180,22 @@
             .filter(el => !((el.innerText || "").includes('unavailable')) && !el.disabled && !el.className.includes('disabled'));
 
         const uniqueSlots = [...new Set(clickableSlots)];
-
-        // 🌟 读取用户是否愿意接受 Prime 高价号
         const acceptPrime = GM_getValue('tls_enable_autoprime', false);
 
         for (let slot of uniqueSlots) {
             const timeText = slot.innerText.trim();
             slot.click();
             await new Promise(r => setTimeout(r, 800));
-
+            
             const currentFee = getFee();
-
-            // 🌟 核心判断：如果是原价(Standard)，或者用户勾选了接受高价(Prime)
+            
             if (currentFee !== null && (currentFee <= baseFee || acceptPrime)) {
                 let slotType = (currentFee <= baseFee) ? "Standard(免费)" : "Prime/Premium(高价)";
                 console.log(`✅ 确认锁定号源: ${slotType}！准备秒抢...`);
-
+                
                 const bookBtn = Array.from(document.querySelectorAll('button')).find(b => b.innerText && b.innerText.includes('Book your appointment') && !b.disabled);
                 if (bookBtn) {
                     appendRuntimeLog("AUTO_BOOKING_SUCCESS", { timeLocked: timeText, baseFee: baseFee, confirmedFee: currentFee, slotType: slotType });
-
                     GM_setValue('is_running', false); updateStatusUI();
                     bookBtn.click();
                     return { success: true, time: timeText, type: slotType, fee: currentFee };
@@ -216,33 +211,31 @@
         if (!GM_getValue('is_running', false)) return;
 
         const pageText = document.body.innerText;
-        const pageHtml = document.documentElement.outerHTML;
+        const pageHtml = document.documentElement.outerHTML; 
         const token = GM_getValue('tg_token', '');
         const chatId = GM_getValue('tg_chatid', '');
-        const minSec = parseInt(GM_getValue('min_sec', 130));
-        const maxSec = parseInt(GM_getValue('max_sec', 180));
+        const minSec = parseInt(GM_getValue('min_sec', 130)); 
+        const maxSec = parseInt(GM_getValue('max_sec', 180)); 
 
         appendRuntimeLog("CHECK_PAGE_CONTENT", { retryCount: retryCount });
 
-        // Session 过期安全拦截转移到了路由引擎中，这里不再做拦截，防止死循环
-
         if (GM_getValue('needs_first_test', false)) {
             appendRuntimeLog("FIRST_RUN_TEST", { action: "SEND_TEST_NOTIFICATION" });
-            playAlertSound(0.5, 440);
-            sendTelegramAlert(token, chatId, "✅ **TLS RPA 引擎已抵达战场！**\n系统已进入日历监控阶段。掉线将自动回城，发现号源将按您的策略锁定！");
-            GM_setValue('needs_first_test', false);
+            playAlertSound(0.5, 440); 
+            sendTelegramAlert(token, chatId, "✅ **TLS RPA 引擎已抵达战场！**\n系统已进入日历监控阶段。掉线将自动回城，发现号源将按您的策略锁定！"); 
+            GM_setValue('needs_first_test', false); 
         }
 
         let slotsData = extractSlotsData(pageHtml);
         let hasSlotsData = slotsData && Array.isArray(slotsData) && slotsData.length > 0;
-
+        
         if (hasSlotsData || (pageText.includes(ANCHOR_KEYWORD) && !pageText.includes(KEYWORD))) {
-            retryCount = 0;
-            playAlertSound(3, 880);
-
+            retryCount = 0; 
+            playAlertSound(3, 880); 
+            
             const activeMonthEl = document.querySelector('.MonthSelector_--selected__5re9q');
             const foundMonth = activeMonthEl ? activeMonthEl.innerText : "未知月份";
-
+            
             saveSnapshot(pageHtml, foundMonth, slotsData);
 
             let isAutoBookEnabled = GM_getValue('tls_enable_autobook', true);
@@ -254,21 +247,21 @@
                     tgMsg += `\n🤖 **自动抢号捷报:**\n成功锁定 **${bookResult.time}** [${bookResult.type}]！\n💳 当前订单费用为: **${bookResult.fee} GBP**\n已自动跳转，请立刻前往电脑支付！\n`;
                     sendTelegramAlert(token, chatId, tgMsg);
                     GM_notification({ title: "🚨 抢号成功！", text: `锁定 ${bookResult.time}，快去支付！`, timeout: 15000 });
-                    return;
+                    return; 
                 } else {
                     tgMsg += `\n⚠️ **自动抢号提示:**\n自动扫表完毕，当前全为 Prime 高价号，因您未开启接受高价选项，未执行自动跳转。\n`;
                 }
             }
-
+            
             if (hasSlotsData) { tgMsg += `\n📦 **底层数据:**\n\`\`\`json\n${JSON.stringify(slotsData, null, 2).substring(0, 3000)}\n\`\`\`\n`; }
             tgMsg += `\n系统正继续保持横跳巡逻！\n🔗 [点我立刻去浏览器](${window.location.href})`;
             sendTelegramAlert(token, chatId, tgMsg);
-
+            
             const waitTime = Math.floor(Math.random() * (maxSec - minSec + 1)) + minSec;
             startCountdown(waitTime);
-
+            
         } else if (pageText.includes(KEYWORD) || (slotsData && slotsData.length === 0)) {
-            retryCount = 0;
+            retryCount = 0; 
             const waitTime = Math.floor(Math.random() * (maxSec - minSec + 1)) + minSec;
             appendRuntimeLog("NO_SLOTS_FOUND", { action: "WAITING_FOR_NEXT_MOVE", waitSeconds: waitTime });
             startCountdown(waitTime);
@@ -277,7 +270,7 @@
             let statusEl = document.getElementById('tls-status-text');
             if (retryCount <= 5) {
                 if(statusEl) { statusEl.style.color = "#ffa500"; statusEl.innerText = `⏳ 等待日历渲染 (${retryCount}/5)...`; }
-                setTimeout(checkSlots, 3000);
+                setTimeout(checkSlots, 3000); 
             } else {
                 retryCount = 0;
                 if(statusEl) { statusEl.style.color = "#FFD700"; statusEl.innerText = `🔄 页面卡死，强制刷新...`; }
@@ -298,11 +291,11 @@
         }
 
         let clicked = false;
-        if (direction === 1) {
-            if (currentDepth < maxDepth && btnNext) { btnNext.click(); currentDepth++; clicked = true; }
+        if (direction === 1) { 
+            if (currentDepth < maxDepth && btnNext) { btnNext.click(); currentDepth++; clicked = true; } 
             else { direction = -1; if (btnPrev) { btnPrev.click(); currentDepth--; clicked = true; } }
-        } else {
-            if (currentDepth > 0 && btnPrev) { btnPrev.click(); currentDepth--; clicked = true; }
+        } else { 
+            if (currentDepth > 0 && btnPrev) { btnPrev.click(); currentDepth--; clicked = true; } 
             else { direction = 1; if (btnNext) { btnNext.click(); currentDepth++; clicked = true; } }
         }
 
@@ -317,10 +310,10 @@
         clearInterval(countdownTimer);
         let statusEl = document.getElementById('tls-status-text');
         let remain = seconds;
-
+        
         countdownTimer = setInterval(() => {
             if (!GM_getValue('is_running', false)) { clearInterval(countdownTimer); updateStatusUI(); return; }
-            if (remain <= 0) { clearInterval(countdownTimer); patrolToNextMonth(); }
+            if (remain <= 0) { clearInterval(countdownTimer); patrolToNextMonth(); } 
             else {
                 if(statusEl) { statusEl.style.color = "#4CAF50"; statusEl.innerText = `🟢 监控中 | 倒计时 ${remain}s 后翻页`; }
                 remain--;
@@ -335,7 +328,7 @@
         const btnStart = document.getElementById('tls-btn-start');
         const btnStop = document.getElementById('tls-btn-stop');
         if (!statusEl) return;
-
+        
         const isRunning = GM_getValue('is_running', false);
         if (isRunning) {
             statusEl.style.color = "#4CAF50";
@@ -355,20 +348,20 @@
         const panel = document.createElement('div');
         panel.id = 'tls-monitor-panel';
         panel.style = "position:fixed; bottom:20px; left:20px; z-index:9999999; background:white; border:2px solid #0a308f; border-radius:8px; padding:15px; width:280px; box-shadow: 0 4px 15px rgba(0,0,0,0.2); font-family:sans-serif; color:#333;";
-
+        
         panel.innerHTML = `
             <h3 style="margin:0 0 12px 0; font-size:16px; color:#0a308f; text-align:center;">🇫🇷 TLS RPA 全自动引擎</h3>
-
+            
             <div style="margin-bottom:8px;">
                 <label style="font-size:12px; font-weight:bold;">Telegram Token:</label>
                 <input id="tls-token" type="text" style="width:100%; box-sizing:border-box; padding:4px; border:1px solid #ccc; border-radius:4px;" value="${GM_getValue('tg_token', '8588347453:AAEJDb48aRzy10xEe4yL_CKgWWj3mrowDhI')}">
             </div>
-
+            
             <div style="margin-bottom:8px;">
                 <label style="font-size:12px; font-weight:bold;">Chat ID:</label>
                 <input id="tls-chatid" type="text" style="width:100%; box-sizing:border-box; padding:4px; border:1px solid #ccc; border-radius:4px;" value="${GM_getValue('tg_chatid', '6875216035')}">
             </div>
-
+            
             <div style="margin-bottom:8px;">
                 <label style="font-size:12px; font-weight:bold;">监控范围 (抵达日历后):</label>
                 <select id="tls-depth" style="width:100%; padding:4px; border:1px solid #ccc; border-radius:4px;">
@@ -394,22 +387,22 @@
                 <input type="checkbox" id="tls-autobook" ${GM_getValue('tls_enable_autobook', true) ? 'checked' : ''}>
                 <label for="tls-autobook" style="font-size:13px; font-weight:bold; color:#4CAF50; cursor:pointer;">⚡ 发现免费标准号自动跳转</label>
             </div>
-
+            
             <div style="margin-bottom:12px; display:flex; align-items:center; gap: 5px;">
                 <input type="checkbox" id="tls-autoprime" ${GM_getValue('tls_enable_autoprime', false) ? 'checked' : ''}>
                 <label for="tls-autoprime" style="font-size:13px; font-weight:bold; color:#FF9800; cursor:pointer;">💎 接受 Prime 高价号自动跳转</label>
             </div>
-
+            
             <div style="display:flex; gap:10px; margin-bottom:10px;">
                 <button id="tls-btn-start" style="flex:1; background:#4CAF50; color:white; border:none; padding:8px; border-radius:4px; cursor:pointer; font-weight:bold;">▶️ 开始</button>
                 <button id="tls-btn-stop" style="flex:1; background:#f44336; color:white; border:none; padding:8px; border-radius:4px; cursor:pointer; font-weight:bold;">⏸️ 暂停</button>
             </div>
-
+            
             <div style="display:flex; gap:10px; margin-bottom:10px;">
                 <button id="tls-btn-log" style="flex:1; background:#2196F3; color:white; border:none; padding:6px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:12px;">📜 运行日志</button>
                 <button id="tls-btn-snapshot" style="flex:1; background:#FF9800; color:white; border:none; padding:6px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:12px;">📸 查看快照</button>
             </div>
-
+            
             <div id="tls-status-text" style="font-size:13px; font-weight:bold; text-align:center;">状态: 加载中...</div>
         `;
         document.body.appendChild(panel);
@@ -420,18 +413,19 @@
             GM_setValue('min_sec', parseInt(document.getElementById('tls-min').value));
             GM_setValue('max_sec', parseInt(document.getElementById('tls-max').value));
             GM_setValue('tls_max_depth', parseInt(document.getElementById('tls-depth').value));
-            GM_setValue('tls_enable_autobook', document.getElementById('tls-autobook').checked);
-            GM_setValue('tls_enable_autoprime', document.getElementById('tls-autoprime').checked); // 🌟 保存 Prime 开关
-
+            GM_setValue('tls_enable_autobook', document.getElementById('tls-autobook').checked); 
+            GM_setValue('tls_enable_autoprime', document.getElementById('tls-autoprime').checked); 
+            
             GM_setValue('tls_current_depth', 0);
-            GM_setValue('tls_direction', 1);
+            GM_setValue('tls_direction', 1); 
             GM_setValue('is_running', true);
-            GM_setValue('needs_first_test', true);
-
+            GM_setValue('needs_first_test', true); 
+            
             updateStatusUI();
             clearInterval(countdownTimer);
-
+            
             window.__tls_click_attempted = false;
+            window.__tls_menu_opened = false; // 重置菜单展开标志
         };
 
         document.getElementById('tls-btn-stop').onclick = () => {
@@ -446,17 +440,19 @@
         updateStatusUI();
     }
 
-    // ================== 5. 🌟 终极核心：RPA 路由引擎 (支持自动回城) ==================
+    // ================== 5. 🌟 终极核心：RPA 路由引擎 (支持自动回城与已登录识别) ==================
 
     setInterval(() => {
         const currentUrl = window.location.href;
-
+        
+        // 跨页面时，重置所有点击和菜单标识
         if (currentUrl !== lastUrl) {
             window.__tls_click_attempted = false;
+            window.__tls_menu_opened = false;
             lastUrl = currentUrl;
         }
 
-        createUI();
+        createUI(); 
 
         const isRunning = GM_getValue('is_running', false);
         if (!isRunning) return;
@@ -464,24 +460,22 @@
         const pageText = document.body.innerText || "";
         const statusEl = document.getElementById('tls-status-text');
 
-        // 🌟 判断掉线：精准使用掉线词，且排除 Base URL 和 Auth 页，避免无限循环
+        // 🌟 异常掉线拦截器
         const isBaseUrl = currentUrl.endsWith("/vac/gbLON2fr") || currentUrl.endsWith("/vac/gbLON2fr/");
         const isExpiredText = EXPIRE_KEYWORDS.some(kw => pageText.includes(kw));
 
         if (!currentUrl.includes("i2-auth") && !isBaseUrl && isExpiredText) {
-            if (window.__tls_logout_handled) return; // 防止瞬间执行多次
+            if (window.__tls_logout_handled) return; 
             window.__tls_logout_handled = true;
 
             console.error("❌ 检测到掉线，准备自动回城...");
             const token = GM_getValue('tg_token', '');
             const chatId = GM_getValue('tg_chatid', '');
-
+            
             appendRuntimeLog("SESSION_LOGOUT_REDIRECT", { current_page: currentUrl });
             sendTelegramAlert(token, chatId, `⚠️ **监控掉线报警**\n当前 Session 已失效！\n\n🛫 系统正带您**自动飞回起点**，请您在收到此消息后，直接人工点一下验证码即可恢复监控！`);
             playAlertSound(2, 440);
-
-            // 🚨 绝杀：【不改变 is_running = true】，直接重定向回 Base URL。
-            // 这样它回到起点后，会触发下面的“流程 1”，自动帮你点登录！
+            
             window.location.href = "https://visas-fr.tlscontact.com/en-us/country/gb/vac/gbLON2fr";
             return;
         }
@@ -491,7 +485,7 @@
         if (currentUrl.includes("i2-auth.visas-fr.tlscontact.com")) {
             // 阶段 2: Auth 认证页
             if(statusEl) statusEl.innerText = "🟡 流程 2: 请您手动完成验证码与登录...";
-        }
+        } 
         else if (currentUrl.includes("/travel-groups")) {
             // 阶段 3: 选组页面
             if(statusEl) statusEl.innerText = "🔄 流程 3: 正在自动点击 Select...";
@@ -513,19 +507,37 @@
             }
             if (!pageCheckDone) {
                 pageCheckDone = true;
-                retryCount = 0;
-                // 恢复掉线标识，为了下一轮掉线做准备
-                window.__tls_logout_handled = false;
-                setTimeout(checkSlots, 5000);
+                retryCount = 0; 
+                window.__tls_logout_handled = false; 
+                setTimeout(checkSlots, 5000); 
             }
         }
         else if (isBaseUrl) {
-            // 阶段 1: 始发地 Base URL (正常起步，或者掉线后自动回城到达这里)
-            if(statusEl) statusEl.innerText = "🔄 流程 1: 正在自动点击 LOG IN...";
-            // 恢复掉线标识
-            window.__tls_logout_handled = false;
+            // 🌟 阶段 1: 始发地 Base URL (智能探测登录状态)
+            window.__tls_logout_handled = false; 
+            
             if (!window.__tls_click_attempted) {
-                window.__tls_click_attempted = autoClickNode(/^LOG IN$|^Log in$/i);
+                // 1. 如果菜单已展开，直接尝试点击 My application
+                if (autoClickNode(/^My application$|^My Application$/i)) {
+                    if(statusEl) statusEl.innerText = "🔄 流程 1: 已成功点击 My application...";
+                    window.__tls_click_attempted = true;
+                } 
+                // 2. 如果没登录，直接点击 LOG IN
+                else if (autoClickNode(/^LOG IN$|^Log in$/i)) {
+                    if(statusEl) statusEl.innerText = "🔄 流程 1: 正在自动点击 LOG IN...";
+                    window.__tls_click_attempted = true;
+                }
+                // 3. 既没有 My application，也没有 LOG IN，说明已登录但菜单没展开
+                else if (!window.__tls_menu_opened) {
+                    // 寻找右上角的用户头像按钮
+                    const userBtn = document.querySelector('[data-testid="user-button"]') || document.querySelector('[aria-label="User icon"]');
+                    if (userBtn) {
+                        const clickableParent = userBtn.closest('div[role="listitem"]') || userBtn.closest('button') || userBtn;
+                        clickableParent.click();
+                        window.__tls_menu_opened = true; // 标记菜单已展开，等待下一秒自动被上面的步骤 1 捕获
+                        if(statusEl) statusEl.innerText = "🔄 流程 1: 检测到已登录，正在展开用户菜单...";
+                    }
+                }
             }
         }
         else if (currentUrl.endsWith("/en-us") || currentUrl.endsWith("/en-us/")) {
@@ -537,6 +549,6 @@
             if(statusEl) statusEl.innerText = "⚠️ 当前页面不在 RPA 知识库中";
         }
 
-    }, 1000);
+    }, 1000); 
 
 })();
