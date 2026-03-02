@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         TLS Visa Monitor (法国签证监控) - V5.6 终极双修保活版
+// @name         TLS Visa Monitor (法国签证监控) - V5.7 完美播报版
 // @namespace    http://tampermonkey.net/
-// @version      5.6
-// @description  彻底清除业务流中的 setTimeout 依赖；完全由 Worker 心跳驱动改签连招，实现 100% 锁屏免疫！
+// @version      5.7
+// @description  引入数据清洗引擎，按具体日期与号源类型进行分组排序，提供最清晰的 Telegram 报表与美化的本地快照！
 // @author       Joey
 // @match        *://*.tlscontact.com/*
 // @grant        GM_xmlhttpRequest
@@ -101,11 +101,12 @@
         GM_setValue('tls_runtime_logs', JSON.stringify(logs));
     }
 
-    function saveSnapshot(htmlContent, monthName, slotsData) {
+    // 🌟 核心：将清洗后的数据存入快照
+    function saveSnapshot(htmlContent, monthName, cleanData) {
         let snapshots = [];
         try { snapshots = JSON.parse(GM_getValue('tls_snapshots', '[]')); } catch (e) { snapshots = []; }
         let fixedHtml = htmlContent.replace('<head>', '<head><base href="https://visas-fr.tlscontact.com/">');
-        snapshots.push({ time: new Date().toLocaleString(), month: monthName, html: fixedHtml, jsonData: slotsData });
+        snapshots.push({ time: new Date().toLocaleString(), month: monthName, html: fixedHtml, jsonData: cleanData });
         if (snapshots.length > 10) snapshots = snapshots.slice(-10);
         GM_setValue('tls_snapshots', JSON.stringify(snapshots));
     }
@@ -117,14 +118,33 @@
         const win = window.open('', '_blank');
         if (win) {
             win.document.title = "TLS Monitor 案发现场快照";
-            let listHtml = `<h2 style="color: #d32f2f; font-family: sans-serif; padding: 20px;">📸 TLS 发现名额历史快照 (含 JSON 数据)</h2>`;
+            let listHtml = `<h2 style="color: #d32f2f; font-family: sans-serif; padding: 20px;">📸 TLS 发现名额历史快照 (已清洗排序)</h2>`;
             listHtml += `<ul style="line-height: 2; font-family: sans-serif;">`;
             snapshots.forEach((s, idx) => {
                 win[`snapshot_html_${idx}`] = s.html;
+                
+                // 🌟 核心：用 HTML 优美地渲染结构化数据
+                let jsonHtml = "";
+                if (s.jsonData && Object.keys(s.jsonData).length > 0) {
+                    for (let date in s.jsonData) {
+                        jsonHtml += `<div style="margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #333;">
+                            <strong style="color: #fff; font-size: 15px;">🗓 ${date}</strong><br/>`;
+                        if (s.jsonData[date].Standard) {
+                            jsonHtml += `<span style="color: #4CAF50;">🟢 Standard (免费): ${s.jsonData[date].Standard.join(', ')}</span><br/>`;
+                        }
+                        if (s.jsonData[date].Prime) {
+                            jsonHtml += `<span style="color: #FF9800;">🟠 Prime (高价): ${s.jsonData[date].Prime.join(', ')}</span><br/>`;
+                        }
+                        jsonHtml += `</div>`;
+                    }
+                } else {
+                    jsonHtml = "<span style='color: #888;'>无有效结构化数据 (可能源于 DOM 异常兜底)</span>";
+                }
+
                 listHtml += `<li>
-                    <a href="#" style="color: #1976d2; font-weight: bold; text-decoration: none; font-size: 16px;" onclick="document.open(); document.write(window['snapshot_html_${idx}']); document.close(); return false;">${s.time} - 疑似月份: ${s.month}</a>
-                    <div style="background: #1e1e1e; color: #4CAF50; padding: 10px; margin: 5px 0 15px 0; border-radius: 6px; font-family: monospace; max-height: 150px; overflow-y: auto;">
-                        ${s.jsonData ? JSON.stringify(s.jsonData, null, 2) : "无底层 JSON 数据"}
+                    <a href="#" style="color: #1976d2; font-weight: bold; text-decoration: none; font-size: 16px;" onclick="document.open(); document.write(window['snapshot_html_${idx}']); document.close(); return false;">👉 点击还原案发现场 [${s.time}] - 疑似月份: ${s.month}</a>
+                    <div style="background: #1e1e1e; color: #d4d4d4; padding: 15px; margin: 10px 0 25px 0; border-radius: 8px; font-family: monospace; max-height: 250px; overflow-y: auto; box-shadow: inset 0 2px 4px rgba(0,0,0,0.5);">
+                        ${jsonHtml}
                     </div>
                 </li>`;
             });
@@ -280,14 +300,12 @@
         if (target) {
             if (!target.node.className.includes('--selected')) {
                 target.node.click();
-                // 这里的 600ms 等待是安全的，因为 Worker 每秒的心跳会强行唤醒主线程执行它
                 await new Promise(r => setTimeout(r, 600)); 
             }
 
             const bookBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent && /Book your appointment/i.test(b.textContent) && !b.disabled);
             if (bookBtn) {
                 appendRuntimeLog("AUTO_BOOKING_SUCCESS", { timeLocked: target.time, type: target.type, isPreferred: isPreferred });
-                // 成功后停机，绝对安全闭环
                 GM_setValue('is_running', false); 
                 updateStatusUI();
                 bookBtn.click();
@@ -314,7 +332,7 @@
         if (GM_getValue('needs_first_test', false)) {
             appendRuntimeLog("FIRST_RUN_TEST", { action: "SEND_TEST_NOTIFICATION" });
             playAlertSound(0.5, 440); 
-            sendTelegramAlert(token, chatId, "✅ **TLS RPA 引擎已启动！(V5.6 终极保活版)**\n所有组件已完全适配 Mac 锁屏环境，双线任务已就绪！"); 
+            sendTelegramAlert(token, chatId, "✅ **TLS RPA 引擎已启动！(V5.7 完美播报版)**\n全新数据清洗引擎已上线，将为您提供按日期排序的精准号源报表！"); 
             GM_setValue('needs_first_test', false); 
         }
 
@@ -331,17 +349,64 @@
             
             const activeMonthEl = document.querySelector('.MonthSelector_--selected__5re9q');
             const foundMonth = activeMonthEl ? (activeMonthEl.textContent || "未知月份").trim() : "未知月份";
-            saveSnapshot(pageHtml, foundMonth, slotsData);
+            
+            // 🌟 核心：数据清洗与排版引擎
+            let slotDetailsMsg = "";
+            let cleanSnapshotData = {};
+
+            if (hasSlotsData) {
+                // 方案 A：如果有底层 JSON 数据，直接按全月日期重组排版！
+                slotsData.forEach(dayObj => {
+                    let sTimes = [];
+                    let pTimes = [];
+                    
+                    if (dayObj.slots && Array.isArray(dayObj.slots)) {
+                        dayObj.slots.forEach(s => {
+                            // 判定 Standard：无标签、空数组、或者包含空字符串 ""
+                            let isStd = !s.labels || s.labels.length === 0 || (s.labels.length === 1 && s.labels[0] === "");
+                            if (isStd) sTimes.push(s.time);
+                            else pTimes.push(s.time);
+                        });
+                    }
+
+                    if (sTimes.length > 0 || pTimes.length > 0) {
+                        cleanSnapshotData[dayObj.day] = {};
+                        slotDetailsMsg += `\n🗓 **${dayObj.day}**\n`;
+                        if (sTimes.length > 0) {
+                            slotDetailsMsg += `   🟢 Standard (免费): ${sTimes.join(', ')}\n`;
+                            cleanSnapshotData[dayObj.day].Standard = sTimes;
+                        }
+                        if (pTimes.length > 0) {
+                            slotDetailsMsg += `   🟠 Prime (高价): ${pTimes.join(', ')}\n`;
+                            cleanSnapshotData[dayObj.day].Prime = pTimes;
+                        }
+                    }
+                });
+            } else if (hasValidSlots) {
+                // 方案 B (兜底)：如果没有底层 JSON，仅按当前页面解析 DOM 分类展示
+                let fallbackDate = "当前选中日期 (DOM提取)";
+                cleanSnapshotData[fallbackDate] = {};
+                slotDetailsMsg += `\n🗓 **${fallbackDate}**\n`;
+                if (slotsInfo.standard.length > 0) {
+                    slotDetailsMsg += `   🟢 Standard (免费): ${slotsInfo.standard.join(', ')}\n`;
+                    cleanSnapshotData[fallbackDate].Standard = slotsInfo.standard;
+                }
+                if (slotsInfo.prime.length > 0) {
+                    slotDetailsMsg += `   🟠 Prime (高价): ${slotsInfo.prime.join(', ')}\n`;
+                    cleanSnapshotData[fallbackDate].Prime = slotsInfo.prime;
+                }
+            } else {
+                slotDetailsMsg = `\n⚠️ 发现未知类型号源页面特征，请速去浏览器查看！\n`;
+            }
+
+            // 保存清洗后的数据到快照
+            saveSnapshot(pageHtml, foundMonth, cleanSnapshotData);
 
             let isAutoBookEnabled = GM_getValue('tls_enable_autobook', true);
-            let tgMsg = `🎉 **法国签证有号了！**\n\n📅 发现月份: **${foundMonth}**\n\n`;
+            let tgMsg = `🎉 **法国签证有号了！**\n\n📅 发现月份: **${foundMonth}**\n`;
             
-            if (hasValidSlots) {
-                tgMsg += `🟢 **Standard (免费):** ${slotsInfo.standard.length > 0 ? slotsInfo.standard.join(', ') : '无'}\n`;
-                tgMsg += `🟠 **Prime (高价):** ${slotsInfo.prime.length > 0 ? slotsInfo.prime.join(', ') : '无'}\n`;
-            } else {
-                tgMsg += `⚠️ DOM未完全匹配，但底层数据或页面提示有号，请速去查看！\n`;
-            }
+            // 将精美的报表附加到 TG 消息中
+            tgMsg += slotDetailsMsg;
 
             if (isAutoBookEnabled && hasValidSlots) {
                 let bookResult = await attemptAutoBooking(slotsInfo);
@@ -370,7 +435,6 @@
             let statusEl = document.getElementById('tls-status-text');
             if (retryCount <= 5) {
                 if(statusEl) { statusEl.style.color = "#ffa500"; statusEl.innerText = `⏳ 等待数据加载 (${retryCount}/5)...`; }
-                // 这里的 setTimeout 安全，因为它只是为了让引擎下次心跳再查一次
                 setTimeout(checkSlots, 3000); 
             } else {
                 retryCount = 0;
@@ -403,7 +467,6 @@
         if (clicked) {
             GM_setValue('tls_current_depth', currentDepth);
             GM_setValue('tls_direction', direction);
-            // 由 Worker 心跳保证页面刷新安全
             setTimeout(checkSlots, 5000);
         } else { location.reload(); }
     }
@@ -654,7 +717,6 @@
             }
             GM_setValue('tls_auth_alerted', false);
         }
-        // 🌟 修复后的 Path B 改签(Reschedule) 逻辑支线
         else if (currentUrl.includes("/workflow/application-summary")) {
             if(statusEl) statusEl.innerText = "🔄 流程 4B (改签流): 正在请求改签权限...";
             
@@ -667,14 +729,13 @@
                 if (yesBtn) {
                     yesBtn.click();
                     window.__tls_click_attempted = true;
-                    self.__misfire_counter = 0; // 点击 Yes 后给 4 秒重置锁，等待网页跳转
+                    self.__misfire_counter = 0; 
                 } else if (changeBtn) {
                     changeBtn.click();
                     window.__tls_click_attempted = true;
-                    self.__misfire_counter = 3; // 绝杀：设为 3，这样下一个心跳(1秒后)锁就会被解开，从而能立刻抓到弹出的 Yes 按钮
+                    self.__misfire_counter = 3; 
                 }
             } else {
-                // 由 Worker 驱动的统一锁释放机制，免疫 setTimeout 节流
                 self.__misfire_counter = (self.__misfire_counter || 0) + 1;
                 if (self.__misfire_counter > 4) {
                     window.__tls_click_attempted = false;
