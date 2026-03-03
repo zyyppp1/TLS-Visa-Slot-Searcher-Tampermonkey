@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         TLS Visa Monitor (法国签证监控) - V5.7 完美播报版
+// @name         TLS Visa Monitor (法国签证监控) - V5.8 纯粹 DOM 溯源版
 // @namespace    http://tampermonkey.net/
-// @version      5.7
-// @description  引入数据清洗引擎，按具体日期与号源类型进行分组排序，提供最清晰的 Telegram 报表与美化的本地快照！
+// @version      5.8
+// @description  彻底抛弃不可靠的底层JSON，完全基于页面渲染的 DOM 属性进行严格可用性过滤与日期分组，彻底杜绝无效号源误报！
 // @author       Joey
 // @match        *://*.tlscontact.com/*
 // @grant        GM_xmlhttpRequest
@@ -65,32 +65,7 @@
     };
     heartbeatWorker.postMessage('start');
 
-    // ================== 2. 基础功能、日志与 JSON 拦截模块 ==================
-
-    function extractSlotsData(html) {
-        try {
-            let searchStr = '"availableAppointments":[';
-            let idx = html.indexOf(searchStr);
-            if (idx === -1) { searchStr = '\\"availableAppointments\\":['; idx = html.indexOf(searchStr); }
-            if (idx !== -1) {
-                let startIdx = html.indexOf('[', idx);
-                let count = 0, isStr = false;
-                for (let i = startIdx; i < html.length; i++) {
-                    if (html[i] === '"' && html[i-1] !== '\\') isStr = !isStr;
-                    if (!isStr) {
-                        if (html[i] === '[') count++;
-                        if (html[i] === ']') count--;
-                    }
-                    if (count === 0) {
-                        let arrStr = html.substring(startIdx, i + 1);
-                        if (arrStr.includes('\\"')) arrStr = arrStr.replace(/\\"/g, '"');
-                        return JSON.parse(arrStr);
-                    }
-                }
-            }
-        } catch (e) {}
-        return null;
-    }
+    // ================== 2. 基础功能、日志模块 ==================
 
     function appendRuntimeLog(actionType, details = {}) {
         let logs = [];
@@ -101,7 +76,6 @@
         GM_setValue('tls_runtime_logs', JSON.stringify(logs));
     }
 
-    // 🌟 核心：将清洗后的数据存入快照
     function saveSnapshot(htmlContent, monthName, cleanData) {
         let snapshots = [];
         try { snapshots = JSON.parse(GM_getValue('tls_snapshots', '[]')); } catch (e) { snapshots = []; }
@@ -123,26 +97,25 @@
             snapshots.forEach((s, idx) => {
                 win[`snapshot_html_${idx}`] = s.html;
                 
-                // 🌟 核心：用 HTML 优美地渲染结构化数据
                 let jsonHtml = "";
                 if (s.jsonData && Object.keys(s.jsonData).length > 0) {
                     for (let date in s.jsonData) {
                         jsonHtml += `<div style="margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #333;">
                             <strong style="color: #fff; font-size: 15px;">🗓 ${date}</strong><br/>`;
-                        if (s.jsonData[date].Standard) {
-                            jsonHtml += `<span style="color: #4CAF50;">🟢 Standard (免费): ${s.jsonData[date].Standard.join(', ')}</span><br/>`;
+                        if (s.jsonData[date].standard && s.jsonData[date].standard.length > 0) {
+                            jsonHtml += `<span style="color: #4CAF50;">🟢 Standard (免费): ${s.jsonData[date].standard.join(', ')}</span><br/>`;
                         }
-                        if (s.jsonData[date].Prime) {
-                            jsonHtml += `<span style="color: #FF9800;">🟠 Prime (高价): ${s.jsonData[date].Prime.join(', ')}</span><br/>`;
+                        if (s.jsonData[date].prime && s.jsonData[date].prime.length > 0) {
+                            jsonHtml += `<span style="color: #FF9800;">🟠 Prime (高价): ${s.jsonData[date].prime.join(', ')}</span><br/>`;
                         }
                         jsonHtml += `</div>`;
                     }
                 } else {
-                    jsonHtml = "<span style='color: #888;'>无有效结构化数据 (可能源于 DOM 异常兜底)</span>";
+                    jsonHtml = "<span style='color: #888;'>无有效结构化数据</span>";
                 }
 
                 listHtml += `<li>
-                    <a href="#" style="color: #1976d2; font-weight: bold; text-decoration: none; font-size: 16px;" onclick="document.open(); document.write(window['snapshot_html_${idx}']); document.close(); return false;">👉 点击还原案发现场 [${s.time}] - 疑似月份: ${s.month}</a>
+                    <a href="#" style="color: #1976d2; font-weight: bold; text-decoration: none; font-size: 16px;" onclick="document.open(); document.write(window['snapshot_html_${idx}']); document.close(); return false;">👉 点击还原案发现场 [${s.time}] - 当前选定月份: ${s.month}</a>
                     <div style="background: #1e1e1e; color: #d4d4d4; padding: 15px; margin: 10px 0 25px 0; border-radius: 8px; font-family: monospace; max-height: 250px; overflow-y: auto; box-shadow: inset 0 2px 4px rgba(0,0,0,0.5);">
                         ${jsonHtml}
                     </div>
@@ -229,43 +202,65 @@
         return false;
     }
 
-    // ================== 3. DOM 解析引擎 ==================
+    // ================== 3. 🌟 重构：纯 DOM 溯源解析引擎 ==================
 
     function parseAvailableSlots() {
-        let standard = [];
-        let prime = [];
+        let grouped = {};
         let standardNodes = [];
         let primeNodes = [];
 
+        // 获取所有包含时间的按钮
         const buttons = Array.from(document.querySelectorAll('button')).filter(btn => {
-            const txt = btn.textContent || "";
-            return /\d{2}:\d{2}/.test(txt); 
+            return /\d{2}:\d{2}/.test(btn.textContent || ""); 
         });
 
         buttons.forEach(btn => {
+            // 🚨 核心拦截：直接淘汰被系统禁用的按钮，无视底部隐藏文本
             if (btn.disabled) return;
+            
             const testId = (btn.dataset.testid || "").toLowerCase();
             const textContent = (btn.textContent || "").toLowerCase();
             
+            // 🚨 双重拦截：淘汰具有 unavailable 标识的按钮
             if (testId.includes('unavailable') || textContent.includes("unavailable")) return;
 
+            // 提取时间
             const timeMatch = (btn.textContent || "").match(/(\d{2}:\d{2})/);
             if (!timeMatch) return;
             const time = timeMatch[1];
             
+            // 🌟 爬树找日期：向父级寻找包含日期的容器
+            let dayText = "当天可用";
+            const dayContainer = btn.closest('[class*="appointment-day"]');
+            if (dayContainer) {
+                const pTag = dayContainer.querySelector('p');
+                if (pTag) {
+                    // 如果日期被切分在多个 span 里，把它们拼起来
+                    const spans = Array.from(pTag.querySelectorAll('span'));
+                    if (spans.length > 0) {
+                        dayText = spans.map(s => s.textContent.trim()).join(' ');
+                    } else {
+                        dayText = pTag.textContent.trim();
+                    }
+                }
+            }
+
+            if (!grouped[dayText]) grouped[dayText] = { standard: [], prime: [] };
+
             const srSpan = btn.querySelector('.sr-only');
             const srText = srSpan ? srSpan.textContent.toLowerCase() : "";
 
+            // 判断类型存入分组
             if (testId.includes('default') || srText.includes('standard')) {
-                standard.push(time);
-                standardNodes.push({ time, node: btn });
-            } else {
-                prime.push(time);
-                primeNodes.push({ time, node: btn });
+                grouped[dayText].standard.push(time);
+                standardNodes.push({ time, node: btn, dayText });
+            } else if (testId.includes('prime') || srText.includes('prime')) {
+                grouped[dayText].prime.push(time);
+                primeNodes.push({ time, node: btn, dayText });
             }
         });
 
-        return { standard, prime, standardNodes, primeNodes };
+        return { grouped, standardNodes, primeNodes };
     }
 
     async function attemptAutoBooking(slotsInfo) {
@@ -332,80 +327,49 @@
         if (GM_getValue('needs_first_test', false)) {
             appendRuntimeLog("FIRST_RUN_TEST", { action: "SEND_TEST_NOTIFICATION" });
             playAlertSound(0.5, 440); 
-            sendTelegramAlert(token, chatId, "✅ **TLS RPA 引擎已启动！(V5.7 完美播报版)**\n全新数据清洗引擎已上线，将为您提供按日期排序的精准号源报表！"); 
+            sendTelegramAlert(token, chatId, "✅ **TLS RPA 引擎已启动！(V5.8 DOM溯源版)**\n已彻底切断不可靠 JSON 数据源，所有号源报表均保证 100% 可真实点击！"); 
             GM_setValue('needs_first_test', false); 
         }
 
         let slotsInfo = parseAvailableSlots();
-        let slotsData = extractSlotsData(pageHtml); 
         
-        let hasValidSlots = slotsInfo.standard.length > 0 || slotsInfo.prime.length > 0;
+        // 🌟 核心判断：完全依赖 DOM 提取出来的可用节点数量
+        let hasValidSlots = slotsInfo.standardNodes.length > 0 || slotsInfo.primeNodes.length > 0;
         let isPageShowingSlots = ANCHOR_KEYWORDS.some(kw => pageText.includes(kw)) && !pageText.includes(KEYWORD);
-        let hasSlotsData = slotsData && Array.isArray(slotsData) && slotsData.length > 0;
         
-        if (hasValidSlots || isPageShowingSlots || hasSlotsData) {
+        if (hasValidSlots || isPageShowingSlots) {
             retryCount = 0; 
             playAlertSound(3, 880); 
             
             const activeMonthEl = document.querySelector('.MonthSelector_--selected__5re9q');
             const foundMonth = activeMonthEl ? (activeMonthEl.textContent || "未知月份").trim() : "未知月份";
             
-            // 🌟 核心：数据清洗与排版引擎
             let slotDetailsMsg = "";
             let cleanSnapshotData = {};
 
-            if (hasSlotsData) {
-                // 方案 A：如果有底层 JSON 数据，直接按全月日期重组排版！
-                slotsData.forEach(dayObj => {
-                    let sTimes = [];
-                    let pTimes = [];
+            if (hasValidSlots) {
+                // 🌟 使用全新的 DOM 分组数据构造报表
+                for (let day in slotsInfo.grouped) {
+                    // 拼接日期格式，如 "Thu 26 (March 2026)"
+                    let dayDisplay = `${day} (${foundMonth})`;
+                    cleanSnapshotData[dayDisplay] = slotsInfo.grouped[day];
+                    slotDetailsMsg += `\n🗓 **${dayDisplay}**\n`;
                     
-                    if (dayObj.slots && Array.isArray(dayObj.slots)) {
-                        dayObj.slots.forEach(s => {
-                            // 判定 Standard：无标签、空数组、或者包含空字符串 ""
-                            let isStd = !s.labels || s.labels.length === 0 || (s.labels.length === 1 && s.labels[0] === "");
-                            if (isStd) sTimes.push(s.time);
-                            else pTimes.push(s.time);
-                        });
+                    if (slotsInfo.grouped[day].standard.length > 0) {
+                        slotDetailsMsg += `   🟢 Standard (免费): ${slotsInfo.grouped[day].standard.join(', ')}\n`;
                     }
-
-                    if (sTimes.length > 0 || pTimes.length > 0) {
-                        cleanSnapshotData[dayObj.day] = {};
-                        slotDetailsMsg += `\n🗓 **${dayObj.day}**\n`;
-                        if (sTimes.length > 0) {
-                            slotDetailsMsg += `   🟢 Standard (免费): ${sTimes.join(', ')}\n`;
-                            cleanSnapshotData[dayObj.day].Standard = sTimes;
-                        }
-                        if (pTimes.length > 0) {
-                            slotDetailsMsg += `   🟠 Prime (高价): ${pTimes.join(', ')}\n`;
-                            cleanSnapshotData[dayObj.day].Prime = pTimes;
-                        }
+                    if (slotsInfo.grouped[day].prime.length > 0) {
+                        slotDetailsMsg += `   🟠 Prime (高价): ${slotsInfo.grouped[day].prime.join(', ')}\n`;
                     }
-                });
-            } else if (hasValidSlots) {
-                // 方案 B (兜底)：如果没有底层 JSON，仅按当前页面解析 DOM 分类展示
-                let fallbackDate = "当前选中日期 (DOM提取)";
-                cleanSnapshotData[fallbackDate] = {};
-                slotDetailsMsg += `\n🗓 **${fallbackDate}**\n`;
-                if (slotsInfo.standard.length > 0) {
-                    slotDetailsMsg += `   🟢 Standard (免费): ${slotsInfo.standard.join(', ')}\n`;
-                    cleanSnapshotData[fallbackDate].Standard = slotsInfo.standard;
-                }
-                if (slotsInfo.prime.length > 0) {
-                    slotDetailsMsg += `   🟠 Prime (高价): ${slotsInfo.prime.join(', ')}\n`;
-                    cleanSnapshotData[fallbackDate].Prime = slotsInfo.prime;
                 }
             } else {
-                slotDetailsMsg = `\n⚠️ 发现未知类型号源页面特征，请速去浏览器查看！\n`;
+                slotDetailsMsg = `\n⚠️ 发现页面选号特征，但未能解析出具体时间槽，请速去浏览器查看！\n`;
             }
 
-            // 保存清洗后的数据到快照
             saveSnapshot(pageHtml, foundMonth, cleanSnapshotData);
 
             let isAutoBookEnabled = GM_getValue('tls_enable_autobook', true);
-            let tgMsg = `🎉 **法国签证有号了！**\n\n📅 发现月份: **${foundMonth}**\n`;
-            
-            // 将精美的报表附加到 TG 消息中
+            let tgMsg = `🎉 **法国签证有号了！**\n\n📅 当前选定月份: **${foundMonth}**\n`;
             tgMsg += slotDetailsMsg;
 
             if (isAutoBookEnabled && hasValidSlots) {
@@ -426,7 +390,8 @@
             
             countdownRemain = Math.floor(Math.random() * (maxSec - minSec + 1)) + minSec;
             
-        } else if (pageText.includes(KEYWORD) || (slotsData && slotsData.length === 0)) {
+        } else if (pageText.includes(KEYWORD) || document.querySelectorAll('.AppointmentDay_appointment-day__1Qnz1').length === 0) {
+            // 如果连日期的框都没有，说明真没号
             retryCount = 0; 
             countdownRemain = Math.floor(Math.random() * (maxSec - minSec + 1)) + minSec;
             appendRuntimeLog("NO_SLOTS_FOUND", { action: "WAITING_FOR_NEXT_MOVE", waitSeconds: countdownRemain });
