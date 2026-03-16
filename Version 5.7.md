@@ -513,11 +513,11 @@
             <div id="tls-panel-content" style="padding:15px; display:${isMinimized ? 'none' : 'block'};">
                 <div style="margin-bottom:8px;">
                     <label style="font-size:12px; font-weight:bold;">Telegram Token:</label>
-                    <input id="tls-token" type="text" style="width:100%; box-sizing:border-box; padding:4px; border:1px solid #ccc; border-radius:4px;" value="${GM_getValue('tg_token', '8588347453:AAEJDb48aRzy10xEe4yL_CKgWWj3mrowDhI')}">
+                    <input id="tls-token" type="text" style="width:100%; box-sizing:border-box; padding:4px; border:1px solid #ccc; border-radius:4px;" value="${GM_getValue('tg_token', '')}">
                 </div>
                 <div style="margin-bottom:8px;">
                     <label style="font-size:12px; font-weight:bold;">Chat ID:</label>
-                    <input id="tls-chatid" type="text" style="width:100%; box-sizing:border-box; padding:4px; border:1px solid #ccc; border-radius:4px;" value="${GM_getValue('tg_chatid', '6875216035')}">
+                    <input id="tls-chatid" type="text" style="width:100%; box-sizing:border-box; padding:4px; border:1px solid #ccc; border-radius:4px;" value="${GM_getValue('tg_chatid', '')}">
                 </div>
                 <div style="margin-bottom:8px;">
                     <label style="font-size:12px; font-weight:bold;">监控范围 (抵达日历后):</label>
