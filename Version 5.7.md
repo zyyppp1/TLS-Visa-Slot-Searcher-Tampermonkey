@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         TLS Visa Monitor (法国签证监控) - V5.8 纯粹 DOM 溯源版
+// @name         TLS Visa Monitor (法国签证监控) - V5.7 完美播报版
 // @namespace    http://tampermonkey.net/
-// @version      5.8
-// @description  彻底抛弃不可靠的底层JSON，完全基于页面渲染的 DOM 属性进行严格可用性过滤与日期分组，彻底杜绝无效号源误报！
+// @version      5.7
+// @description  引入数据清洗引擎，按具体日期与号源类型进行分组排序，提供最清晰的 Telegram 报表与美化的本地快照！
 // @author       Joey
 // @match        *://*.tlscontact.com/*
 // @grant        GM_xmlhttpRequest
@@ -15,30 +15,30 @@
 (function() {
     'use strict';
 
-    if (window.top !== window.self) return; 
+    if (window.top !== window.self) return;
 
     const KEYWORD = "We currently don’t have any appointment slots available";
-    const ANCHOR_KEYWORDS = ["Select a slot", "Your appointment time is", "Your appointment time is:"]; 
+    const ANCHOR_KEYWORDS = ["Select a slot", "Your appointment time is", "Your appointment time is:"];
     const EXPIRE_KEYWORDS = ["Session expired", "session has expired", "log in again"];
     const CF_BLOCK_KEYWORDS = ["Error 1015", "You are being rate limited", "banned you temporarily"];
-    
-    let pageCheckDone = false; 
+
+    let pageCheckDone = false;
     let retryCount = 0;
-    let lastUrl = ""; 
-    let countdownRemain = 0; 
+    let lastUrl = "";
+    let countdownRemain = 0;
     let wakeLockAudioCtx = null;
 
     // ================== 1. 静音音频防休眠引擎 & Worker ==================
 
     function enableNoSleep() {
-        if (wakeLockAudioCtx) return; 
+        if (wakeLockAudioCtx) return;
         try {
             const AudioContext = window.AudioContext || window.webkitAudioContext;
             wakeLockAudioCtx = new AudioContext();
             const buffer = wakeLockAudioCtx.createBuffer(1, 1, 22050);
             const source = wakeLockAudioCtx.createBufferSource();
             source.buffer = buffer;
-            source.loop = true; 
+            source.loop = true;
             source.connect(wakeLockAudioCtx.destination);
             source.start(0);
         } catch (e) {}
@@ -61,11 +61,36 @@
     const heartbeatWorker = new Worker(workerUrl);
 
     heartbeatWorker.onmessage = function(e) {
-        if (e.data === 'tick') engineHeartbeat(); 
+        if (e.data === 'tick') engineHeartbeat();
     };
     heartbeatWorker.postMessage('start');
 
-    // ================== 2. 基础功能、日志模块 ==================
+    // ================== 2. 基础功能、日志与 JSON 拦截模块 ==================
+
+    function extractSlotsData(html) {
+        try {
+            let searchStr = '"availableAppointments":[';
+            let idx = html.indexOf(searchStr);
+            if (idx === -1) { searchStr = '\\"availableAppointments\\":['; idx = html.indexOf(searchStr); }
+            if (idx !== -1) {
+                let startIdx = html.indexOf('[', idx);
+                let count = 0, isStr = false;
+                for (let i = startIdx; i < html.length; i++) {
+                    if (html[i] === '"' && html[i-1] !== '\\') isStr = !isStr;
+                    if (!isStr) {
+                        if (html[i] === '[') count++;
+                        if (html[i] === ']') count--;
+                    }
+                    if (count === 0) {
+                        let arrStr = html.substring(startIdx, i + 1);
+                        if (arrStr.includes('\\"')) arrStr = arrStr.replace(/\\"/g, '"');
+                        return JSON.parse(arrStr);
+                    }
+                }
+            }
+        } catch (e) {}
+        return null;
+    }
 
     function appendRuntimeLog(actionType, details = {}) {
         let logs = [];
@@ -76,6 +101,7 @@
         GM_setValue('tls_runtime_logs', JSON.stringify(logs));
     }
 
+    // 🌟 核心：将清洗后的数据存入快照
     function saveSnapshot(htmlContent, monthName, cleanData) {
         let snapshots = [];
         try { snapshots = JSON.parse(GM_getValue('tls_snapshots', '[]')); } catch (e) { snapshots = []; }
@@ -96,26 +122,27 @@
             listHtml += `<ul style="line-height: 2; font-family: sans-serif;">`;
             snapshots.forEach((s, idx) => {
                 win[`snapshot_html_${idx}`] = s.html;
-                
+
+                // 🌟 核心：用 HTML 优美地渲染结构化数据
                 let jsonHtml = "";
                 if (s.jsonData && Object.keys(s.jsonData).length > 0) {
                     for (let date in s.jsonData) {
                         jsonHtml += `<div style="margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #333;">
                             <strong style="color: #fff; font-size: 15px;">🗓 ${date}</strong><br/>`;
-                        if (s.jsonData[date].standard && s.jsonData[date].standard.length > 0) {
-                            jsonHtml += `<span style="color: #4CAF50;">🟢 Standard (免费): ${s.jsonData[date].standard.join(', ')}</span><br/>`;
+                        if (s.jsonData[date].Standard) {
+                            jsonHtml += `<span style="color: #4CAF50;">🟢 Standard (免费): ${s.jsonData[date].Standard.join(', ')}</span><br/>`;
                         }
-                        if (s.jsonData[date].prime && s.jsonData[date].prime.length > 0) {
-                            jsonHtml += `<span style="color: #FF9800;">🟠 Prime (高价): ${s.jsonData[date].prime.join(', ')}</span><br/>`;
+                        if (s.jsonData[date].Prime) {
+                            jsonHtml += `<span style="color: #FF9800;">🟠 Prime (高价): ${s.jsonData[date].Prime.join(', ')}</span><br/>`;
                         }
                         jsonHtml += `</div>`;
                     }
                 } else {
-                    jsonHtml = "<span style='color: #888;'>无有效结构化数据</span>";
+                    jsonHtml = "<span style='color: #888;'>无有效结构化数据 (可能源于 DOM 异常兜底)</span>";
                 }
 
                 listHtml += `<li>
-                    <a href="#" style="color: #1976d2; font-weight: bold; text-decoration: none; font-size: 16px;" onclick="document.open(); document.write(window['snapshot_html_${idx}']); document.close(); return false;">👉 点击还原案发现场 [${s.time}] - 当前选定月份: ${s.month}</a>
+                    <a href="#" style="color: #1976d2; font-weight: bold; text-decoration: none; font-size: 16px;" onclick="document.open(); document.write(window['snapshot_html_${idx}']); document.close(); return false;">👉 点击还原案发现场 [${s.time}] - 疑似月份: ${s.month}</a>
                     <div style="background: #1e1e1e; color: #d4d4d4; padding: 15px; margin: 10px 0 25px 0; border-radius: 8px; font-family: monospace; max-height: 250px; overflow-y: auto; box-shadow: inset 0 2px 4px rgba(0,0,0,0.5);">
                         ${jsonHtml}
                     </div>
@@ -156,13 +183,13 @@
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
             const osc = ctx.createOscillator();
             osc.type = 'square';
-            osc.frequency.setValueAtTime(frequency, ctx.currentTime); 
+            osc.frequency.setValueAtTime(frequency, ctx.currentTime);
             const gainNode = ctx.createGain();
-            gainNode.gain.value = 0.05; 
+            gainNode.gain.value = 0.05;
             osc.connect(gainNode);
             gainNode.connect(ctx.destination);
             osc.start();
-            osc.stop(ctx.currentTime + durationSeconds); 
+            osc.stop(ctx.currentTime + durationSeconds);
         } catch (e) {}
     }
 
@@ -171,7 +198,7 @@
         let walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
             acceptNode: function(node) {
                 const tag = node.parentNode ? node.parentNode.tagName : "";
-                if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return NodeFilter.FILTER_REJECT; 
+                if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return NodeFilter.FILTER_REJECT;
                 return NodeFilter.FILTER_ACCEPT;
             }
         });
@@ -193,7 +220,7 @@
                 if (el.textContent && regexText.test(el.textContent.trim()) && !el.disabled) {
                     const hasMatchingChild = Array.from(el.children).some(c => c.textContent && regexText.test(c.textContent.trim()));
                     if (!hasMatchingChild) {
-                        el.click(); 
+                        el.click();
                         return true;
                     }
                 }
@@ -202,72 +229,50 @@
         return false;
     }
 
-    // ================== 3. 🌟 重构：纯 DOM 溯源解析引擎 ==================
+    // ================== 3. DOM 解析引擎 ==================
 
     function parseAvailableSlots() {
-        let grouped = {};
+        let standard = [];
+        let prime = [];
         let standardNodes = [];
         let primeNodes = [];
 
-        // 获取所有包含时间的按钮
         const buttons = Array.from(document.querySelectorAll('button')).filter(btn => {
-            return /\d{2}:\d{2}/.test(btn.textContent || ""); 
+            const txt = btn.textContent || "";
+            return /\d{2}:\d{2}/.test(txt);
         });
 
         buttons.forEach(btn => {
-            // 🚨 核心拦截：直接淘汰被系统禁用的按钮，无视底部隐藏文本
             if (btn.disabled) return;
-            
             const testId = (btn.dataset.testid || "").toLowerCase();
             const textContent = (btn.textContent || "").toLowerCase();
-            
-            // 🚨 双重拦截：淘汰具有 unavailable 标识的按钮
+
             if (testId.includes('unavailable') || textContent.includes("unavailable")) return;
 
-            // 提取时间
             const timeMatch = (btn.textContent || "").match(/(\d{2}:\d{2})/);
             if (!timeMatch) return;
             const time = timeMatch[1];
-            
-            // 🌟 爬树找日期：向父级寻找包含日期的容器
-            let dayText = "当天可用";
-            const dayContainer = btn.closest('[class*="appointment-day"]');
-            if (dayContainer) {
-                const pTag = dayContainer.querySelector('p');
-                if (pTag) {
-                    // 如果日期被切分在多个 span 里，把它们拼起来
-                    const spans = Array.from(pTag.querySelectorAll('span'));
-                    if (spans.length > 0) {
-                        dayText = spans.map(s => s.textContent.trim()).join(' ');
-                    } else {
-                        dayText = pTag.textContent.trim();
-                    }
-                }
-            }
-
-            if (!grouped[dayText]) grouped[dayText] = { standard: [], prime: [] };
 
             const srSpan = btn.querySelector('.sr-only');
             const srText = srSpan ? srSpan.textContent.toLowerCase() : "";
 
-            // 判断类型存入分组
             if (testId.includes('default') || srText.includes('standard')) {
-                grouped[dayText].standard.push(time);
-                standardNodes.push({ time, node: btn, dayText });
-            } else if (testId.includes('prime') || srText.includes('prime')) {
-                grouped[dayText].prime.push(time);
-                primeNodes.push({ time, node: btn, dayText });
+                standard.push(time);
+                standardNodes.push({ time, node: btn });
+            } else {
+                prime.push(time);
+                primeNodes.push({ time, node: btn });
             }
         });
 
-        return { grouped, standardNodes, primeNodes };
+        return { standard, prime, standardNodes, primeNodes };
     }
 
     async function attemptAutoBooking(slotsInfo) {
         const acceptPrime = GM_getValue('tls_enable_autoprime', false);
         const prefStartMin = timeToMinutes(GM_getValue('tls_pref_start', '07:30'));
         const prefEndMin = timeToMinutes(GM_getValue('tls_pref_end', '15:30'));
-        
+
         let candidates = [];
         slotsInfo.standardNodes.forEach(s => candidates.push({ ...s, type: "Standard (免费)" }));
         if (acceptPrime) {
@@ -295,13 +300,13 @@
         if (target) {
             if (!target.node.className.includes('--selected')) {
                 target.node.click();
-                await new Promise(r => setTimeout(r, 600)); 
+                await new Promise(r => setTimeout(r, 600));
             }
 
             const bookBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent && /Book your appointment/i.test(b.textContent) && !b.disabled);
             if (bookBtn) {
                 appendRuntimeLog("AUTO_BOOKING_SUCCESS", { timeLocked: target.time, type: target.type, isPreferred: isPreferred });
-                GM_setValue('is_running', false); 
+                GM_setValue('is_running', false);
                 updateStatusUI();
                 bookBtn.click();
                 return { success: true, time: target.time, type: target.type, isPreferred: isPreferred };
@@ -316,60 +321,91 @@
         if (!GM_getValue('is_running', false)) return;
 
         const pageText = getCleanPageText();
-        const pageHtml = document.documentElement.outerHTML; 
+        const pageHtml = document.documentElement.outerHTML;
         const token = GM_getValue('tg_token', '');
         const chatId = GM_getValue('tg_chatid', '');
-        const minSec = parseInt(GM_getValue('min_sec', 130)); 
-        const maxSec = parseInt(GM_getValue('max_sec', 180)); 
+        const minSec = parseInt(GM_getValue('min_sec', 130));
+        const maxSec = parseInt(GM_getValue('max_sec', 180));
 
         appendRuntimeLog("CHECK_PAGE_CONTENT", { retryCount: retryCount });
 
         if (GM_getValue('needs_first_test', false)) {
             appendRuntimeLog("FIRST_RUN_TEST", { action: "SEND_TEST_NOTIFICATION" });
-            playAlertSound(0.5, 440); 
-            sendTelegramAlert(token, chatId, "✅ **TLS RPA 引擎已启动！(V5.8 DOM溯源版)**\n已彻底切断不可靠 JSON 数据源，所有号源报表均保证 100% 可真实点击！"); 
-            GM_setValue('needs_first_test', false); 
+            playAlertSound(0.5, 440);
+            sendTelegramAlert(token, chatId, "✅ **TLS RPA 引擎已启动！(V5.7 完美播报版)**\n全新数据清洗引擎已上线，将为您提供按日期排序的精准号源报表！");
+            GM_setValue('needs_first_test', false);
         }
 
         let slotsInfo = parseAvailableSlots();
-        
-        // 🌟 核心判断：完全依赖 DOM 提取出来的可用节点数量
-        let hasValidSlots = slotsInfo.standardNodes.length > 0 || slotsInfo.primeNodes.length > 0;
+        let slotsData = extractSlotsData(pageHtml);
+
+        let hasValidSlots = slotsInfo.standard.length > 0 || slotsInfo.prime.length > 0;
         let isPageShowingSlots = ANCHOR_KEYWORDS.some(kw => pageText.includes(kw)) && !pageText.includes(KEYWORD);
-        
-        if (hasValidSlots || isPageShowingSlots) {
-            retryCount = 0; 
-            playAlertSound(3, 880); 
-            
+        let hasSlotsData = slotsData && Array.isArray(slotsData) && slotsData.length > 0;
+
+        if (hasValidSlots || isPageShowingSlots || hasSlotsData) {
+            retryCount = 0;
+            playAlertSound(3, 880);
+
             const activeMonthEl = document.querySelector('.MonthSelector_--selected__5re9q');
             const foundMonth = activeMonthEl ? (activeMonthEl.textContent || "未知月份").trim() : "未知月份";
-            
+
+            // 🌟 核心：数据清洗与排版引擎
             let slotDetailsMsg = "";
             let cleanSnapshotData = {};
 
-            if (hasValidSlots) {
-                // 🌟 使用全新的 DOM 分组数据构造报表
-                for (let day in slotsInfo.grouped) {
-                    // 拼接日期格式，如 "Thu 26 (March 2026)"
-                    let dayDisplay = `${day} (${foundMonth})`;
-                    cleanSnapshotData[dayDisplay] = slotsInfo.grouped[day];
-                    slotDetailsMsg += `\n🗓 **${dayDisplay}**\n`;
-                    
-                    if (slotsInfo.grouped[day].standard.length > 0) {
-                        slotDetailsMsg += `   🟢 Standard (免费): ${slotsInfo.grouped[day].standard.join(', ')}\n`;
+            if (hasSlotsData) {
+                // 方案 A：如果有底层 JSON 数据，直接按全月日期重组排版！
+                slotsData.forEach(dayObj => {
+                    let sTimes = [];
+                    let pTimes = [];
+
+                    if (dayObj.slots && Array.isArray(dayObj.slots)) {
+                        dayObj.slots.forEach(s => {
+                            // 判定 Standard：无标签、空数组、或者包含空字符串 ""
+                            let isStd = !s.labels || s.labels.length === 0 || (s.labels.length === 1 && s.labels[0] === "");
+                            if (isStd) sTimes.push(s.time);
+                            else pTimes.push(s.time);
+                        });
                     }
-                    if (slotsInfo.grouped[day].prime.length > 0) {
-                        slotDetailsMsg += `   🟠 Prime (高价): ${slotsInfo.grouped[day].prime.join(', ')}\n`;
+
+                    if (sTimes.length > 0 || pTimes.length > 0) {
+                        cleanSnapshotData[dayObj.day] = {};
+                        slotDetailsMsg += `\n🗓 **${dayObj.day}**\n`;
+                        if (sTimes.length > 0) {
+                            slotDetailsMsg += `   🟢 Standard (免费): ${sTimes.join(', ')}\n`;
+                            cleanSnapshotData[dayObj.day].Standard = sTimes;
+                        }
+                        if (pTimes.length > 0) {
+                            slotDetailsMsg += `   🟠 Prime (高价): ${pTimes.join(', ')}\n`;
+                            cleanSnapshotData[dayObj.day].Prime = pTimes;
+                        }
                     }
+                });
+            } else if (hasValidSlots) {
+                // 方案 B (兜底)：如果没有底层 JSON，仅按当前页面解析 DOM 分类展示
+                let fallbackDate = "当前选中日期 (DOM提取)";
+                cleanSnapshotData[fallbackDate] = {};
+                slotDetailsMsg += `\n🗓 **${fallbackDate}**\n`;
+                if (slotsInfo.standard.length > 0) {
+                    slotDetailsMsg += `   🟢 Standard (免费): ${slotsInfo.standard.join(', ')}\n`;
+                    cleanSnapshotData[fallbackDate].Standard = slotsInfo.standard;
+                }
+                if (slotsInfo.prime.length > 0) {
+                    slotDetailsMsg += `   🟠 Prime (高价): ${slotsInfo.prime.join(', ')}\n`;
+                    cleanSnapshotData[fallbackDate].Prime = slotsInfo.prime;
                 }
             } else {
-                slotDetailsMsg = `\n⚠️ 发现页面选号特征，但未能解析出具体时间槽，请速去浏览器查看！\n`;
+                slotDetailsMsg = `\n⚠️ 发现未知类型号源页面特征，请速去浏览器查看！\n`;
             }
 
+            // 保存清洗后的数据到快照
             saveSnapshot(pageHtml, foundMonth, cleanSnapshotData);
 
             let isAutoBookEnabled = GM_getValue('tls_enable_autobook', true);
-            let tgMsg = `🎉 **法国签证有号了！**\n\n📅 当前选定月份: **${foundMonth}**\n`;
+            let tgMsg = `🎉 **法国签证有号了！**\n\n📅 发现月份: **${foundMonth}**\n`;
+
+            // 将精美的报表附加到 TG 消息中
             tgMsg += slotDetailsMsg;
 
             if (isAutoBookEnabled && hasValidSlots) {
@@ -379,20 +415,19 @@
                     tgMsg += `\n🤖 **自动抢号 (${matchTag}):**\n已成功锁定 **${bookResult.time}** [${bookResult.type}]！请立刻前往电脑完成支付确认！\n`;
                     sendTelegramAlert(token, chatId, tgMsg);
                     GM_notification({ title: "🚨 抢号成功！", text: `锁定 ${bookResult.time}`, timeout: 15000 });
-                    return; 
+                    return;
                 } else {
                     tgMsg += `\n⚠️ **放弃跳转:** 放出的号源不符合您的 [时间/价格] 偏好，未执行自动锁定。\n`;
                 }
             }
-            
+
             tgMsg += `\n系统正继续保持横跳巡逻找新号！\n🔗 [点我立刻去浏览器](${window.location.href})`;
             sendTelegramAlert(token, chatId, tgMsg);
-            
+
             countdownRemain = Math.floor(Math.random() * (maxSec - minSec + 1)) + minSec;
-            
-        } else if (pageText.includes(KEYWORD) || document.querySelectorAll('.AppointmentDay_appointment-day__1Qnz1').length === 0) {
-            // 如果连日期的框都没有，说明真没号
-            retryCount = 0; 
+
+        } else if (pageText.includes(KEYWORD) || (slotsData && slotsData.length === 0)) {
+            retryCount = 0;
             countdownRemain = Math.floor(Math.random() * (maxSec - minSec + 1)) + minSec;
             appendRuntimeLog("NO_SLOTS_FOUND", { action: "WAITING_FOR_NEXT_MOVE", waitSeconds: countdownRemain });
         } else {
@@ -400,7 +435,7 @@
             let statusEl = document.getElementById('tls-status-text');
             if (retryCount <= 5) {
                 if(statusEl) { statusEl.style.color = "#ffa500"; statusEl.innerText = `⏳ 等待数据加载 (${retryCount}/5)...`; }
-                setTimeout(checkSlots, 3000); 
+                setTimeout(checkSlots, 3000);
             } else {
                 retryCount = 0;
                 if(statusEl) { statusEl.style.color = "#FFD700"; statusEl.innerText = `🔄 页面卡死，强制刷新...`; }
@@ -421,11 +456,11 @@
         }
 
         let clicked = false;
-        if (direction === 1) { 
-            if (currentDepth < maxDepth && btnNext) { btnNext.click(); currentDepth++; clicked = true; } 
+        if (direction === 1) {
+            if (currentDepth < maxDepth && btnNext) { btnNext.click(); currentDepth++; clicked = true; }
             else { direction = -1; if (btnPrev) { btnPrev.click(); currentDepth--; clicked = true; } }
-        } else { 
-            if (currentDepth > 0 && btnPrev) { btnPrev.click(); currentDepth--; clicked = true; } 
+        } else {
+            if (currentDepth > 0 && btnPrev) { btnPrev.click(); currentDepth--; clicked = true; }
             else { direction = 1; if (btnNext) { btnNext.click(); currentDepth++; clicked = true; } }
         }
 
@@ -443,7 +478,7 @@
         const btnStart = document.getElementById('tls-btn-start');
         const btnStop = document.getElementById('tls-btn-stop');
         if (!statusEl) return;
-        
+
         const isRunning = GM_getValue('is_running', false);
         if (isRunning) {
             if (!statusEl.innerText.includes("1015")) statusEl.style.color = "#4CAF50";
@@ -463,18 +498,18 @@
         const isMinimized = GM_getValue('tls_ui_minimized', false);
         const uiTop = GM_getValue('tls_ui_top', '');
         const uiLeft = GM_getValue('tls_ui_left', '20px');
-        const uiBottom = uiTop ? 'auto' : '20px'; 
+        const uiBottom = uiTop ? 'auto' : '20px';
 
         const panel = document.createElement('div');
         panel.id = 'tls-monitor-panel';
         panel.style = `position:fixed; z-index:9999999; background:white; border:2px solid #0a308f; border-radius:8px; width:280px; box-shadow: 0 4px 15px rgba(0,0,0,0.2); font-family:sans-serif; color:#333; overflow:hidden; left:${uiLeft}; top:${uiTop}; bottom:${uiBottom};`;
-        
+
         panel.innerHTML = `
             <div id="tls-drag-handle" style="background:#0a308f; color:white; padding:10px 15px; cursor:move; display:flex; justify-content:space-between; align-items:center; user-select:none; border-top-left-radius: 4px; border-top-right-radius: 4px;">
                 <span style="font-size:15px; font-weight:bold; letter-spacing: 0.5px;">🇫🇷 TLS RPA 引擎</span>
                 <span id="tls-btn-min" style="cursor:pointer; font-weight:bold; font-size:18px; line-height: 1; padding: 0 5px;" title="折叠/展开">${isMinimized ? '+' : '−'}</span>
             </div>
-            
+
             <div id="tls-panel-content" style="padding:15px; display:${isMinimized ? 'none' : 'block'};">
                 <div style="margin-bottom:8px;">
                     <label style="font-size:12px; font-weight:bold;">Telegram Token:</label>
@@ -493,7 +528,7 @@
                         <option value="3" ${GM_getValue('tls_max_depth', 1) == 3 ? 'selected' : ''}>当前月 + 往后 3 个月</option>
                     </select>
                 </div>
-                
+
                 <div style="margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
                     <label style="font-size:12px; font-weight:bold;">偏好时段:</label>
                     <div style="display:flex; gap:5px;">
@@ -513,7 +548,7 @@
                         <input id="tls-max" type="number" style="width:100%; box-sizing:border-box; padding:4px; border:1px solid #ccc; border-radius:4px;" value="${GM_getValue('max_sec', 180)}">
                     </div>
                 </div>
-                
+
                 <div style="margin-bottom:6px; display:flex; align-items:center; gap: 5px;">
                     <input type="checkbox" id="tls-autobook" ${GM_getValue('tls_enable_autobook', true) ? 'checked' : ''}>
                     <label for="tls-autobook" style="font-size:13px; font-weight:bold; color:#4CAF50; cursor:pointer;">⚡ 发现免费标准号自动跳转</label>
@@ -541,7 +576,7 @@
         let isDragging = false, startX, startY, initialLeft, initialTop;
 
         minBtn.onclick = (e) => {
-            e.stopPropagation(); 
+            e.stopPropagation();
             if (content.style.display === 'none') {
                 content.style.display = 'block'; minBtn.innerText = '−'; GM_setValue('tls_ui_minimized', false);
             } else {
@@ -579,24 +614,24 @@
             GM_setValue('min_sec', parseInt(document.getElementById('tls-min').value));
             GM_setValue('max_sec', parseInt(document.getElementById('tls-max').value));
             GM_setValue('tls_max_depth', parseInt(document.getElementById('tls-depth').value));
-            GM_setValue('tls_enable_autobook', document.getElementById('tls-autobook').checked); 
-            GM_setValue('tls_enable_autoprime', document.getElementById('tls-autoprime').checked); 
-            GM_setValue('tls_pref_start', document.getElementById('tls-pref-start').value); 
-            GM_setValue('tls_pref_end', document.getElementById('tls-pref-end').value); 
+            GM_setValue('tls_enable_autobook', document.getElementById('tls-autobook').checked);
+            GM_setValue('tls_enable_autoprime', document.getElementById('tls-autoprime').checked);
+            GM_setValue('tls_pref_start', document.getElementById('tls-pref-start').value);
+            GM_setValue('tls_pref_end', document.getElementById('tls-pref-end').value);
             GM_setValue('tls_current_depth', 0);
-            GM_setValue('tls_direction', 1); 
+            GM_setValue('tls_direction', 1);
             GM_setValue('is_running', true);
-            GM_setValue('needs_first_test', true); 
-            
+            GM_setValue('needs_first_test', true);
+
             updateStatusUI();
-            window.__tls_click_attempted = false; window.__tls_menu_opened = false; pageCheckDone = false; lastUrl = window.location.href; 
-            GM_setValue('tls_auth_alerted', false); window.__tls_cf_alerted = false; 
+            window.__tls_click_attempted = false; window.__tls_menu_opened = false; pageCheckDone = false; lastUrl = window.location.href;
+            GM_setValue('tls_auth_alerted', false); window.__tls_cf_alerted = false;
 
             if (window.location.href.includes("appointment-booking")) {
-                pageCheckDone = true; 
+                pageCheckDone = true;
                 let statusEl = document.getElementById('tls-status-text');
                 if (statusEl) statusEl.innerText = "🟢 RPA: 正在检视当前页面...";
-                checkSlots(); 
+                checkSlots();
             }
         };
 
@@ -611,14 +646,14 @@
 
     function engineHeartbeat() {
         const currentUrl = window.location.href;
-        
+
         if (currentUrl !== lastUrl) {
             window.__tls_click_attempted = false;
             window.__tls_menu_opened = false;
             lastUrl = currentUrl;
         }
 
-        createUI(); 
+        createUI();
 
         const isRunning = GM_getValue('is_running', false);
         if (!isRunning) return;
@@ -629,15 +664,15 @@
         // --- 0. Cloudflare 拦截 ---
         const isCloudflareBlocked = CF_BLOCK_KEYWORDS.some(kw => pageText.includes(kw));
         if (isCloudflareBlocked) {
-            if (window.__tls_cf_alerted) return; 
+            if (window.__tls_cf_alerted) return;
             window.__tls_cf_alerted = true;
             const token = GM_getValue('tg_token', '');
             const chatId = GM_getValue('tg_chatid', '');
             sendTelegramAlert(token, chatId, `🚨 **高危报警：IP 暂时被封禁！**\n\n检测到 Cloudflare Error 1015。\n**脚本已紧急停机！** 绝对不要手动刷新页面！`);
-            playAlertSound(5, 440); 
+            playAlertSound(5, 440);
             GM_setValue('is_running', false); updateStatusUI();
             if (statusEl) { statusEl.style.color = "#FF0000"; statusEl.innerText = `❌ Error 1015: 已紧急停机！`; }
-            return; 
+            return;
         }
 
         // --- 1. 掉线处理 ---
@@ -645,7 +680,7 @@
         const isExpiredText = EXPIRE_KEYWORDS.some(kw => pageText.includes(kw));
 
         if (!currentUrl.includes("i2-auth") && !isBaseUrl && isExpiredText) {
-            if (window.__tls_logout_handled) return; 
+            if (window.__tls_logout_handled) return;
             window.__tls_logout_handled = true;
             window.location.href = "https://visas-fr.tlscontact.com/en-us/country/gb/vac/gbLON2fr";
             return;
@@ -659,7 +694,7 @@
                 sendTelegramAlert(token, chatId, `⚠️ **人工验证提醒**\n系统已抵达登录拦截页。\n\n请尽快在电脑上完成验证码，脚本将在您登录后自动接管后续所有流程！\n🔗 [点击前往](${currentUrl})`);
                 playAlertSound(3, 440); GM_setValue('tls_auth_alerted', true);
             }
-        } 
+        }
         else if (currentUrl.includes("/travel-groups")) {
             if(statusEl) statusEl.innerText = "🔄 流程 3: 正在自动点击 Select...";
             if (!window.__tls_click_attempted) {
@@ -684,8 +719,8 @@
         }
         else if (currentUrl.includes("/workflow/application-summary")) {
             if(statusEl) statusEl.innerText = "🔄 流程 4B (改签流): 正在请求改签权限...";
-            
-            const yesBtn = Array.from(document.querySelectorAll('button')).find(b => 
+
+            const yesBtn = Array.from(document.querySelectorAll('button')).find(b =>
                 b.textContent && /Yes|YES/i.test(b.textContent.trim()) && b.className.includes('text-red-500')
             );
             const changeBtn = document.getElementById('btn-change-appointment');
@@ -694,11 +729,11 @@
                 if (yesBtn) {
                     yesBtn.click();
                     window.__tls_click_attempted = true;
-                    self.__misfire_counter = 0; 
+                    self.__misfire_counter = 0;
                 } else if (changeBtn) {
                     changeBtn.click();
                     window.__tls_click_attempted = true;
-                    self.__misfire_counter = 3; 
+                    self.__misfire_counter = 3;
                 }
             } else {
                 self.__misfire_counter = (self.__misfire_counter || 0) + 1;
@@ -717,7 +752,7 @@
                     if(statusEl) statusEl.innerText = `🟢 RPA: 抵达日历，等待渲染... (${self.__initial_wait}s)`;
                     self.__initial_wait--;
                 } else {
-                    pageCheckDone = true; retryCount = 0; delete self.__initial_wait; checkSlots(); 
+                    pageCheckDone = true; retryCount = 0; delete self.__initial_wait; checkSlots();
                 }
             } else if (countdownRemain > 0) {
                 if(statusEl) { statusEl.style.color = "#4CAF50"; statusEl.innerText = `🟢 监控中 | 倒计时 ${countdownRemain}s 后翻页`; }
@@ -726,7 +761,7 @@
             }
         }
         else if (isBaseUrl) {
-            window.__tls_logout_handled = false; 
+            window.__tls_logout_handled = false;
             if (!window.__tls_click_attempted) {
                 if (autoClickNode(/^My application\b|^My Application\b/i)) {
                     if(statusEl) statusEl.innerText = "🔄 流程 1: 已成功点击 My application...";
@@ -743,7 +778,7 @@
                     if (userBtn) {
                         const clickableParent = userBtn.closest('div[role="listitem"]') || userBtn.closest('button') || userBtn;
                         clickableParent.click();
-                        window.__tls_menu_opened = true; 
+                        window.__tls_menu_opened = true;
                         if(statusEl) statusEl.innerText = "🔄 流程 1: 检测到已登录，正在展开用户菜单...";
                     }
                 }
