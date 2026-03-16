@@ -43,8 +43,11 @@ During the development of this script, we encountered severe OS and browser-leve
 
 ## 🚀 Installation & Usage
 
-1. **Install Tampermonkey:** Get the extension for [Chrome](https://chrome.google.com/webstore/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo).
-2. **Add the Script:** Create a new script, copy the contents of `tls-visa-monitor.js`, and save.
+1. **Install Tampermonkey:** Install the browser extension for [Chrome](https://chrome.google.com/webstore/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) or [Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd).
+2. **Install the Script:** 👉 <kbd>**[Click Here to 1-Click Install](https://raw.githubusercontent.com/zyyppp1/TLS-France-Visa-Slot-Searcher-Tampermonkey/main/tls-visa-monitor.user.js)**</kbd>
+   
+   *(Tampermonkey will automatically detect the script and prompt you to install it).*
+
 3. **Configure Telegram Bot:**
    * Talk to [@BotFather](https://t.me/BotFather) on Telegram to create a bot and get the `Token`.
    * Talk to [@userinfobot](https://t.me/userinfobot) to get your `Chat ID`.
@@ -52,8 +55,7 @@ During the development of this script, we encountered severe OS and browser-leve
    * Go to the TLScontact Base URL (e.g., `https://visas-fr.tlscontact.com/en-us/country/gb/vac/gbLON2fr`).
    * The UI panel will appear. Paste your Token and Chat ID.
    * Set your preferences (Time range, Auto-book, Prime slots).
-   * Click **"▶️ 开始 (Start)"**. 
-   * *Note: When the script hits the CAPTCHA page, it will alert you via Telegram. Solve it manually, and the RPA will take over the rest.*
+   * Click **"▶️ 开始 (Start)"**.
 
 ---
 
